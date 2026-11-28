@@ -44,6 +44,15 @@ Todo el stack es local-first: 0 servicios externos, 0 API keys obligatorias, 0 D
 
 ## 3. Estado actual
 
+### v0.38.0 (release preparado 2026-11-28, rama local `ls-rel`)
+
+Commit `chore(release): 0.38.0` sobre `b03bb38` (merge del PR #31). Solo ediciones de
+archivos: CHANGELOG `[Unreleased]` promovido a `[0.38.0] - 2026-11-28`, versión 0.38.0 en
+`pyproject.toml`, `uv.lock`, `plugin/.claude-plugin/plugin.json`, `plugin/.mcp.json` y
+`plugin/commands/livespec-ui.md` (pines `uvx livespec@...`). Sin tag ni GitHub release:
+el dueño etiqueta desde su máquina (dispara el workflow de PyPI). Suite: 1588 passed; ruff check + format limpios; `uv build` produce 0.38.0.
+Las secciones "Unreleased" de abajo son historia de lo que quedó en 0.38.0.
+
 ### Unreleased — trial Django a escala (rama `ls-scale`, local sobre `95a5334`)
 
 **1586 tests (1575 + 11 nuevos; uno de `test_type_ref_precision.py` cambió de expectativa:

@@ -6,6 +6,8 @@ follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-11-28
+
 ### Fixed — Django trial (scale)
 
 - **A bare call in a class body sees only what the scope sees.** `x = set()` /
