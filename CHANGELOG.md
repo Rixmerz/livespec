@@ -6,6 +6,8 @@ follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-11-30
+
 ### Fixed — `@spec:` annotations the linker missed
 
 - **Every `@spec:` token on a line links.** ` * @spec:a @spec:b` linked only
