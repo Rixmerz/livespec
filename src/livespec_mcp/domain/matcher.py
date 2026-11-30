@@ -80,6 +80,19 @@ _PREFIX_HEAD_RE = re.compile(
     re.IGNORECASE | re.MULTILINE | re.VERBOSE,
 )
 
+# A second `@verb:` later on the same line (` * @spec:a @spec:b`) starts its own
+# payload. `re.split` with the one capture group yields [payload, verb, payload,
+# verb, payload, ...], so each verb keeps its own relation, negation and
+# confidence suffix.
+_INLINE_VERB_RE = re.compile(
+    r"\s@(" + "|".join(RECOGNIZED_PREFIX_VERBS) + r")(?=[:=\s]|$)\s*[:=]?\s*",
+    re.IGNORECASE,
+)
+
+# Public alias — the TS/JS extractor uses it to decide whether a leading
+# comment carries an annotation worth minting an anchor symbol for.
+ANNOTATION_HEAD_RE = _PREFIX_HEAD_RE
+
 # PREFIX-NNN shape-match is derived only from ids already in the store
 # (unmigrated rows). An OpenSpec-slug store yields an empty prefix set — then
 # annotations resolve exclusively via ``known_ids``.
@@ -243,6 +256,21 @@ def _parse_prefix_payload(
     return spec_ids, conf
 
 
+def parse_payload_ids(rest: str, token_re: re.Pattern[str], known_ids: frozenset[str]) -> list[str]:
+    """The spec ids the linker would read out of one `@verb:` payload —
+    for diagnostics (`scan_annotation_verbs`) that must agree with it."""
+    return _parse_prefix_payload(rest, token_re, known_ids=known_ids or None)[0]
+
+
+def _line_payloads(m: re.Match[str]) -> list[tuple[str, str]]:
+    """Every `(verb, payload)` annotated on the line `_PREFIX_HEAD_RE` matched:
+    the head's own, then one per further `@verb:` on that same line."""
+    parts = _INLINE_VERB_RE.split(m.group("rest"))
+    pairs = [(m.group("verb").lower(), parts[0])]
+    pairs.extend((parts[i].lower(), parts[i + 1]) for i in range(1, len(parts) - 1, 2))
+    return pairs
+
+
 def parse_annotations(
     text: str,
     prefixes: Iterable[str] = (),
@@ -274,26 +302,25 @@ def parse_annotations(
 
     # First pass: L1 prefix annotations (positive + negative)
     for m in _PREFIX_HEAD_RE.finditer(text):
-        verb = m.group("verb").lower()
-        rest = m.group("rest")
-        spec_ids, conf_override = _parse_prefix_payload(rest, token_re, known_ids=known or None)
-        if not spec_ids:
-            continue
-        if verb in ("not_spec", "!spec"):
-            negated_specs.update(spec_ids)
-            continue
-        relation = _relation_for(verb)
-        for spec_id in spec_ids:
-            key = (spec_id, relation)
-            if key in seen:
+        for verb, rest in _line_payloads(m):
+            spec_ids, conf_override = _parse_prefix_payload(rest, token_re, known_ids=known or None)
+            if not spec_ids:
                 continue
-            seen.add(key)
-            confidence = conf_override if conf_override is not None else 1.0
-            hits.append(
-                AnnotationHit(
-                    spec_id=spec_id, relation=relation, confidence=confidence, explicit=True
+            if verb in ("not_spec", "!spec"):
+                negated_specs.update(spec_ids)
+                continue
+            relation = _relation_for(verb)
+            for spec_id in spec_ids:
+                key = (spec_id, relation)
+                if key in seen:
+                    continue
+                seen.add(key)
+                confidence = conf_override if conf_override is not None else 1.0
+                hits.append(
+                    AnnotationHit(
+                        spec_id=spec_id, relation=relation, confidence=confidence, explicit=True
+                    )
                 )
-            )
 
     # Second pass: L2 verb-anchored (digit-prefix schemes)
     for m in verb_re.finditer(text):
@@ -346,6 +373,26 @@ def parse_annotations(
 _ID_SHAPED_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{1,79}$")
 
 
+def _first_unknown_token(rest: str, token_re: re.Pattern[str], known_fold: set[str]) -> str | None:
+    """The id in the first slot of one `@verb:` payload when it is id-shaped
+    and no spec answers to it; the rest of the payload is prose."""
+    payload = _CONF_SUFFIX_RE.sub("", rest)
+    first = next((t for t in re.split(r"[,;\s]+", payload) if t), "").strip("`")
+    if not first or not _ID_SHAPED_RE.match(first):
+        return None
+    if not ("-" in first[1:] or any(c.isdigit() for c in first)):
+        return None
+    if first.casefold() in known_fold:
+        return None
+    if token_re.fullmatch(first):
+        # PREFIX-NNN shape: normalized before it is looked up in the store.
+        canon = _normalize_spec(first, token_re)
+        if canon.casefold() in known_fold:
+            return None
+        return canon
+    return first
+
+
 def find_unknown_annotation_ids(
     text: str,
     prefixes: Iterable[str] = (),
@@ -367,25 +414,12 @@ def find_unknown_annotation_ids(
     known_fold = {k.casefold() for k in known}
     out: list[str] = []
     for m in _PREFIX_HEAD_RE.finditer(text):
-        if m.group("verb").lower() in ("not_spec", "!spec"):
-            continue
-        payload = _CONF_SUFFIX_RE.sub("", m.group("rest"))
-        # The id lives in the first slot; the rest of the line is prose.
-        first = next((t for t in re.split(r"[,;\s]+", payload) if t), "").strip("`")
-        if not first or not _ID_SHAPED_RE.match(first):
-            continue
-        if not ("-" in first[1:] or any(c.isdigit() for c in first)):
-            continue
-        if first.casefold() in known_fold:
-            continue
-        if token_re.fullmatch(first):
-            # PREFIX-NNN shape: normalized before it is looked up in the store.
-            canon = _normalize_spec(first, token_re)
-            if canon.casefold() in known_fold:
+        for verb, rest in _line_payloads(m):
+            if verb in ("not_spec", "!spec"):
                 continue
-            first = canon
-        if first not in out:
-            out.append(first)
+            first = _first_unknown_token(rest, token_re, known_fold)
+            if first and first not in out:
+                out.append(first)
     return out
 
 

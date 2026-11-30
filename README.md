@@ -721,7 +721,8 @@ an individual scenario with `link_scenario_symbol` (Spec plugin).
   silently invisible to every other Spec tool. Two failure modes reported
   separately: `unrecognized_verb` (the `@word` isn't in the recognized
   vocabulary — `did_you_mean` suggests the nearest by edit distance) and
-  `token_shape` (verb is fine, the payload isn't a linkable Spec id).
+  `token_shape` (verb is fine, the payload isn't a linkable Spec id — a
+  registered spec id, slug or `PREFIX-NNN`, always is).
 
 #### Cross-repo discovery (1, v0.31.3)
 - `get_cross_repo_guide()` — the polyrepo how-to (group_db, mirrored `xrepo-*`

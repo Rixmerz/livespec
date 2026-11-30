@@ -24,7 +24,7 @@ from fastmcp import FastMCP
 from livespec_mcp.domain import matcher
 from livespec_mcp.domain.graph import graph_pagerank, load_graph
 from livespec_mcp.domain.matcher import scan_annotations
-from livespec_mcp.domain.spec_alias import deprecation_note, resolve_spec_id
+from livespec_mcp.domain.spec_alias import alias_map, deprecation_note, resolve_spec_id
 from livespec_mcp.state import get_state
 from livespec_mcp.tools._errors import mcp_error
 from livespec_mcp.tools.analysis import _is_test_file_path, symbol_not_found_error
@@ -1252,8 +1252,10 @@ def register(
           `did_you_mean` suggests the nearest recognized verb by edit
           distance.
         - `token_shape`: the verb IS recognized but the payload after it
-          doesn't contain a `SPEC-NNN` token (e.g. `@spec:BE-RF-080` — the
-          verb is fine, `BE-RF-080` just isn't shaped like `SPEC-080`).
+          names no spec the linker can resolve: not a registered spec id (or
+          legacy alias) of the workspace, nor a `PREFIX-NNN` token of a
+          prefix the store uses (e.g. `@spec:BE-RF-080` with no `BE-RF-*`
+          spec registered).
 
         Findings are grouped by the literal `@word` used, each with a count
         and a bounded sample of `file:line` sites (`sample_per_group`,
@@ -1283,7 +1285,12 @@ def register(
             r["spec_id"]
             for r in st.conn.execute("SELECT spec_id FROM spec WHERE project_id=?", (pid,))
         )
+        spec_ids = list(spec_ids)
         token_re = matcher.make_spec_token_re(matcher.derive_spec_prefixes(spec_ids))
+        # A registered spec id (or a legacy alias) is linkable whatever its
+        # shape: `mcp-www-api-redirect` is no PREFIX-NNN token, yet the linker
+        # resolves it through `known_ids`.
+        known_ids = frozenset(spec_ids) | frozenset(alias_map(st.conn, pid))
 
         groups: dict[str, dict[str, Any]] = {}
         total_findings = 0
@@ -1300,7 +1307,11 @@ def register(
                 if verb_lower in matcher.NON_SPEC_ANNOTATION_VERBS:
                     continue  # a real verb, just not a Spec one (`@schema:`)
                 rest = m.group("rest")
-                token_ok = bool(token_re.search(rest))
+                # The file text still carries the comment closer the extractor
+                # strips from a docstring (`"""`, `*/`) glued to the last id.
+                token_ok = bool(
+                    matcher.parse_payload_ids(rest.rstrip().rstrip("\"'*/"), token_re, known_ids)
+                )
                 verb_ok = verb_lower in recognized
                 if verb_ok and token_ok:
                     continue  # the real matcher DOES consume this one

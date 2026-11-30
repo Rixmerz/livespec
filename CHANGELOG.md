@@ -6,6 +6,23 @@ follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed — `@spec:` annotations the linker missed
+
+- **Every `@spec:` token on a line links.** ` * @spec:a @spec:b` linked only
+  `a`; each token now keeps its own verb, `:confidence` suffix and `@not_spec`
+  negation, and `unknown_annotation_ids` reports every unknown token, not only
+  the first.
+- **An annotated top-level `const` (TS/JS) is a `variable` symbol**, so
+  `/** @spec:x */ export const routes = new Hono();` links. Only annotated
+  consts get one: a symbol per const would flood the graph.
+- **An annotated call-registered handler is a symbol.** `/** @spec:x */
+  router.get("/", async (c) => {...});` (verbs `get/post/put/patch/delete/use`,
+  module level) mints a `variable` symbol named `<receiver> <VERB> <path>`
+  (`router GET /`) that the spec links to. Calls inside it stay with the module.
+- **`scan_annotation_verbs` no longer reports `token_shape` for a registered
+  spec id** (or legacy alias): `@spec:mcp-www-api-redirect` is linkable through
+  the store, whatever its shape.
+
 ## [0.38.0] - 2026-11-28
 
 ### Fixed — Django trial (scale)
