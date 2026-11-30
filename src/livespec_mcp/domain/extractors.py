@@ -21,6 +21,7 @@ from livespec_mcp.domain.languages import (
     detect_language,
     get_parser,
 )
+from livespec_mcp.domain.matcher import ANNOTATION_HEAD_RE
 from livespec_mcp.domain.schema_types import (
     MappedType,
     name_key,
@@ -2110,6 +2111,36 @@ def _ts_declaration_anchor(decl):
     return p
 
 
+# `x.get("/p", handler)` / `x.use(mw)` registered at module level. The verbs a
+# route annotation can sit on; receivers are not checked because the anchor is
+# only minted when the leading comment carries an annotation.
+_TS_ROUTE_ANCHOR_VERBS = frozenset({"get", "post", "put", "patch", "delete", "use"})
+
+
+def _ts_route_anchor_name(stmt, text) -> str | None:
+    """`cmsFormRoutes GET /` for a module-level `cmsFormRoutes.get("/", …);`.
+
+    The stable name an annotated call-registered handler gets as a symbol:
+    receiver, upper-cased verb, and the path literal when the first argument
+    is one (`use(mw)` has none). None for any other statement.
+    """
+    if stmt.parent is None or stmt.parent.type != "program":
+        return None
+    call = next((c for c in stmt.named_children if c.type == "call_expression"), None)
+    fn = call.child_by_field_name("function") if call is not None else None
+    if fn is None or fn.type != "member_expression":
+        return None
+    prop = fn.child_by_field_name("property")
+    verb = text(prop).lower() if prop is not None else ""
+    receiver = _ts_leftmost_ident(fn.child_by_field_name("object"), text)
+    if verb not in _TS_ROUTE_ANCHOR_VERBS or not receiver:
+        return None
+    args = call.child_by_field_name("arguments")
+    first = next((a for a in args.named_children if a.type != "comment"), None) if args else None
+    path = text(first)[1:-1] if first is not None and first.type == "string" else ""
+    return f"{receiver} {verb.upper()} {path}".strip()
+
+
 _OBJ_LABEL_RE = _re_rs.compile(r"^[A-Za-z_$][\w$-]{0,79}$")
 
 
@@ -2773,6 +2804,10 @@ def _ts_extract(
                 return text(c).split("<")[0].strip()
         return None
 
+    def is_annotated(doc_node) -> bool:
+        doc = _ts_leading_doc_comment(doc_node, src_bytes, language)
+        return doc is not None and ANNOTATION_HEAD_RE.search(doc) is not None
+
     def walk(node, parent_qname: str | None):
         # ----- Rust impl/trait: methods become Type::method -----
         if node.type == "impl_item":
@@ -2862,7 +2897,35 @@ def _ts_extract(
                     doc_node=_ts_declaration_anchor(node) or node,
                 )
                 record_zod(name, qname, decl)
+            elif is_annotated(_ts_declaration_anchor(node) or node) and (
+                _ts_is_module_level_declarator(node)
+                and (name_node := node.child_by_field_name("name")) is not None
+                and name_node.type == "identifier"
+            ):
+                # `/** @spec:x */ export const routes = new Hono();`: a spec
+                # needs a symbol to link to, and the const is the thing the
+                # comment documents. Only annotated ones get it — a symbol per
+                # const would bury the real functions (see the note below).
+                emit_symbol(
+                    node,
+                    text(name_node),
+                    parent_qname,
+                    "variable",
+                    decl_node=getattr(node, "parent", None),
+                    doc_node=_ts_declaration_anchor(node) or node,
+                )
             # otherwise let normal recursion continue
+
+        # `/** @spec:x */ router.get("/", async (c) => {…});` — the handler is
+        # an anonymous callback, so the statement itself is what a spec links
+        # to. Calls inside stay with the module pass (no scope boundary).
+        if (
+            language in ("javascript", "typescript", "tsx")
+            and node.type == "expression_statement"
+            and is_annotated(node)
+            and (route_name := _ts_route_anchor_name(node, text)) is not None
+        ):
+            emit_symbol(node, route_name, parent_qname, "variable")
 
         # Object-literal arrow properties (`{ handler: async (c) => {...} }`)
         # deliberately do NOT get their own symbol. Minting one per property
